@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Débat Claude et ChatGPT</title>
+<style>
+:root { color-scheme: light dark; --fond: light-dark(#f4f5f7, #16181c); --carte: light-dark(#fff, #22252b); --texte: light-dark(#1d2026, #e8eaee); --doux: light-dark(#5b6270, #a3a9b5); --trait: light-dark(#d9dce2, #383c45); --claude: light-dark(#b04a26, #f0936d); --gpt: light-dark(#0b7a5c, #4fcfa6); --moi: light-dark(#2f55c8, #92adff); }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--fond); color: var(--texte); font: 16px/1.55 system-ui, sans-serif; }
+header, form { background: var(--carte); padding: 12px max(16px, calc(50% - 400px)); }
+header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--trait); }
+h1 { font-size: 18px; margin: 0; }
+main { flex: 1; overflow-y: auto; padding: 20px max(16px, calc(50% - 400px)); }
+article { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 12px 16px; margin: 0 0 14px; max-width: 88%; overflow-wrap: anywhere; }
+article b.nom { color: var(--c, var(--texte)); }
+.Claude { --c: var(--claude); } .ChatGPT { --c: var(--gpt); margin-left: auto; }
+.Utilisateur { --c: var(--moi); max-width: none; } .Conclusion { max-width: none; border: 2px solid var(--texte); }
+.ok { float: right; font-size: 13px; color: var(--doux); }
+article p { margin: 8px 0; white-space: pre-wrap; } article h3 { font-size: 16px; margin: 14px 0 4px; }
+pre { overflow-x: auto; background: var(--fond); padding: 10px; border-radius: 6px; }
+#statut { color: var(--doux); white-space: pre-wrap; margin: 4px 0; }
+form { border-top: 1px solid var(--trait); }
+textarea { width: 100%; min-height: 72px; resize: vertical; padding: 10px; }
+textarea, button, select { font: inherit; color: inherit; background: var(--fond); border: 1px solid var(--trait); border-radius: 8px; }
+button, select { padding: 7px 14px; } button { cursor: pointer; }
+#envoyer { background: var(--texte); color: var(--carte); margin-left: auto; }
+.barre { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+:focus-visible { outline: 2px solid var(--moi); outline-offset: 2px; }
+</style>
+<header><h1>Débat Claude et ChatGPT</h1><button id="nouveau">Nouveau débat</button></header>
+<main><div id="fil"></div><p id="statut" role="status"></p></main>
+<form>
+  <textarea id="texte" aria-label="Votre message"></textarea>
+  <div class="barre">
+    <label>Échanges maximum <select id="tours"><option>2<option selected>4<option>6<option>10</select></label>
+    <button type="button" id="arreter" hidden>Arrêter</button>
+    <button id="envoyer"></button>
+  </div>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const echapper = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const mettreEnForme = s => echapper(s).split(/```[^\n]*\n?/).map((bloc, i) => i % 2 ? `<pre>${bloc}</pre>` :
+  bloc.trim().split(/\n{2,}|\n(?=#)|(?<=^#.*)\n/m).filter(Boolean).map(p => {
+    p = p.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    return /^#+ /.test(p) ? `<h3>${p.replace(/^#+ /, '')}</h3>` : `<p>${p.replace(/^[-*] /gm, '• ')}</p>`;
+  }).join('')).join('');
+
+let vu = '';
+async function actualiser() {
+  let e;
+  try { e = await (await fetch('/etat')).json(); }
+  catch { vu = ''; $('statut').textContent = 'Le salon est fermé. Relancez « node serveur.mjs ».'; return; }
+  const cle = JSON.stringify(e);
+  if (cle === vu) return;
+  vu = cle;
+  const zone = document.querySelector('main');
+  const enBas = zone.scrollHeight - zone.scrollTop - zone.clientHeight < 80;
+  $('fil').innerHTML = e.messages.map(m => `<article class="${m.auteur}">${m.accord ? '<span class="ok">✓ D’accord</span>' : ''}<b class="nom">${m.auteur === 'Utilisateur' ? 'Vous' : m.auteur}</b>${mettreEnForme(m.texte)}</article>`).join('');
+  const lignes = [];
+  if (e.parle) lignes.push(e.parle === 'Conclusion' ? 'Rédaction de la conclusion…' : `${e.parle} réfléchit…`);
+  if (e.enAttente.length) lignes.push('Votre message sera lu au prochain tour.');
+  if (e.fin) lignes.push({ accord: 'Ils sont tombés d’accord.', limite: 'Pas d’accord complet dans la limite fixée. Écrivez un message pour relancer le débat.', arret: 'Débat arrêté. Écrivez un message pour le reprendre.', erreur: 'Problème : ' + e.erreur }[e.fin]);
+  $('statut').textContent = lignes.join('\n');
+  $('arreter').hidden = !e.actif;
+  $('envoyer').textContent = e.actif ? 'Intervenir' : e.messages.length ? 'Relancer' : 'Lancer le débat';
+  $('texte').placeholder = e.messages.length ? 'Ajoutez une précision, une objection…' : 'Quel sujet doivent-ils débattre ?';
+  if (enBas) zone.scrollTop = zone.scrollHeight;
+}
+async function poster(route, corps = {}) {
+  try {
+    const r = await fetch(route, { method: 'POST', body: JSON.stringify(corps) });
+    if (!r.ok) alert((await r.json()).erreur);
+    await actualiser();
+    return r.ok;
+  } catch { actualiser(); return false; }
+}
+document.querySelector('form').onsubmit = async ev => {
+  ev.preventDefault();
+  const texte = $('texte').value;
+  if (texte.trim() && await poster('/message', { texte, tours: $('tours').value })) $('texte').value = '';
+};
+$('texte').onkeydown = ev => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) document.querySelector('form').requestSubmit(); };
+$('arreter').onclick = () => poster('/arreter');
+$('nouveau').onclick = () => poster('/nouveau');
+actualiser();
+setInterval(actualiser, 1000);
+</script>
+</html>
